@@ -1,13 +1,13 @@
 # vgallery
 
-Schlanke Go-Webgalerie für JPEG und statische WebP-Dateien. Ohne Datenbank, ohne Import: Unterverzeichnisse sind Alben.
+A lightweight Go web gallery for JPEG and static WebP files. No database, no import: subdirectories are albums.
 
-- Galerie und Originale sind öffentlich.
-- Nur das Verschieben in den Papierkorb erfordert eine Admin-Anmeldung.
+- The gallery and the original files are public.
+- Only moving images to the trash requires admin login.
 
 ## Build
 
-Voraussetzung: Go ≥ 1.25 (beim ersten Build Internet für Module).
+Requirement: Go ≥ 1.25 (internet access for modules on the first build).
 
 ```bash
 go get golang.org/x/crypto/bcrypt
@@ -15,19 +15,19 @@ go mod tidy
 CGO_ENABLED=0 go build -trimpath -o vgallery .
 ```
 
-`gallery.html` wird eingebettet. Nach Template-Änderungen neu bauen. Eine alte `auth.go` wird nicht mehr benötigt und kann gelöscht werden.
+`gallery.html` is embedded at build time, so rebuild after template changes. An old `auth.go` is no longer needed and can be deleted.
 
-## Admin-Zugang
+## Admin access
 
-Beim Start wird `/etc/vgallery/htpasswd` gelesen (anderer Pfad: `-htpasswd`).
+On startup the app reads `/etc/vgallery/htpasswd` (use `-htpasswd` for another path).
 
-- Nur bcrypt-Einträge (`htpasswd -B`).
-- Alle Benutzer haben dieselben Admin-Rechte.
-- Eine fehlende, leere oder ungültige Datei verhindert den Start.
-- Änderungen erfordern einen Neustart und beenden alle Sitzungen.
-- `VGALLERY_USER` und `VGALLERY_PASSWORD_FILE` entfallen.
+- bcrypt entries only (`htpasswd -B`).
+- All users have the same admin rights.
+- A missing, empty or invalid file prevents startup.
+- Changes require a restart, which also ends all sessions.
+- `VGALLERY_USER` and `VGALLERY_PASSWORD_FILE` are no longer used.
 
-Einrichtung (Debian/Ubuntu, Dienstbenutzer und Gruppe `vgallery` existieren):
+Setup (Debian/Ubuntu, service user and group `vgallery` already exist):
 
 ```bash
 sudo apt install apache2-utils
@@ -38,95 +38,95 @@ sudo chmod 640 /etc/vgallery/htpasswd
 sudo install -d -o vgallery -g vgallery -m 750 /var/www/vgallery
 ```
 
-`-c` legt die Datei neu an und überschreibt sie. Für weitere Benutzer oder neue Passwörter `-c` weglassen und den Dienst neu starten.
+`-c` creates the file anew and overwrites an existing one. To add users or change passwords, omit `-c` and restart the service.
 
-## Starten
+## Running
 
-Lokal über HTTP:
+Locally over HTTP:
 
 ```bash
 ./vgallery -listen 127.0.0.1:8080 -secure-cookie=false
 ```
 
-Hinter einem HTTPS-Reverse-Proxy:
+Behind an HTTPS reverse proxy:
 
 ```bash
 ./vgallery -cache /var/cache/vgallery -listen 127.0.0.1:8080 \
-    -workers 2 -thumb 480 -preview 1920 -title "Meine Fotos"
+    -workers 2 -thumb 480 -preview 1920 -title "My Photos"
 ```
 
-| Option | Standard | Bedeutung |
+| Option | Default | Meaning |
 |---|---|---|
-| `-dir` | `/var/www/vgallery` | Fotoverzeichnis (Schreibrechte für Papierkorb nötig) |
-| `-listen` | `127.0.0.1:8080` | Listen-Adresse |
-| `-cache` | User-Cache/vgallery | Cache, außerhalb der Fotowurzel |
-| `-title` | `Fotogalerie` | Titel |
-| `-thumb` / `-preview` | 480 / 1920 | Maximale Kantenlänge in px |
-| `-workers` | 2 | Parallele Konvertierungen |
-| `-max-pixels` | 60000000 | Maximale Pixel pro Bild |
-| `-secure-cookie` | `true` | Cookie nur über HTTPS; nur lokal abschalten |
-| `-htpasswd` | `/etc/vgallery/htpasswd` | Passwortdatei |
+| `-dir` | `/var/www/vgallery` | Photo directory (write access needed for trash) |
+| `-listen` | `127.0.0.1:8080` | Listen address |
+| `-cache` | user cache dir/vgallery | Cache, outside the photo root |
+| `-title` | `Fotogalerie` | Gallery title |
+| `-thumb` / `-preview` | 480 / 1920 | Maximum edge length in px |
+| `-workers` | 2 | Concurrent conversions |
+| `-max-pixels` | 60000000 | Maximum pixels per image |
+| `-secure-cookie` | `true` | Cookie over HTTPS only; disable only locally |
+| `-htpasswd` | `/etc/vgallery/htpasswd` | Password file |
 
-Der Proxy muss `Authorization` und Cookies durchreichen.
+The proxy must forward `Authorization` headers and cookies.
 
-## Anmeldung und Sicherheit
+## Login and security
 
-- Öffentlich: `/`, `/thumb`, `/preview`, `/original`.
-- Anmeldung über „Admin anmelden“ (`/admin/login`) per HTTP Basic Auth. Danach setzt der Server ein Sitzungscookie (`HttpOnly`, `SameSite=Strict`, `Secure`).
-- Sitzungen liegen im RAM und gelten 8 Stunden. Ein Neustart beendet sie.
-- `POST /trash` prüft im Backend Sitzung und CSRF-Token.
-- Es gibt keine Rollen, keinen Logout und kein Login-Limit.
-- Basic Auth ist unverschlüsselt: HTTPS verwenden. Bei Internetzugang Anmeldeversuche am Proxy begrenzen.
-- Die Anmeldung schützt Bilder nicht vor Lesezugriff. Eine private Galerie braucht eine Zugangssperre vor der ganzen Anwendung.
-- Originale werden samt EXIF-/GPS-Daten ausgeliefert.
-- Nicht als root betreiben.
+- Public: `/`, `/thumb`, `/preview`, `/original`.
+- Log in via "Admin anmelden" (`/admin/login`) using HTTP Basic Auth. The server then sets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure`).
+- Sessions live in RAM and last 8 hours. A restart ends them.
+- `POST /trash` checks session and CSRF token in the backend.
+- There are no roles, no logout and no login rate limit.
+- Basic Auth is not encrypted: use HTTPS. For internet exposure, rate-limit login attempts at the proxy.
+- Login does not protect images from being read. A private gallery needs an access barrier in front of the whole application.
+- Originals are served including EXIF/GPS data.
+- Do not run as root.
 
-## Papierkorb
+## Trash
 
-1. Als Admin anmelden und ein Bild in der Vorschau öffnen.
-2. „In den Papierkorb“ wählen und bestätigen.
+1. Log in as admin and open an image in the preview.
+2. Choose "In den Papierkorb" (move to trash) and confirm.
 
-Das Original wird innerhalb der Fotowurzel verschoben, nicht gelöscht:
+The original is moved within the photo root, not deleted:
 
 ```text
 /var/www/vgallery/
   Urlaub/Strand.jpg
   .trash/
-    <UTC-Zeitstempel>-<Zufallskennung>/
+    <UTC-timestamp>-<random-id>/
       Berge.webp
-      original-path.txt   # z. B. Urlaub/Berge.webp
+      original-path.txt   # e.g. Urlaub/Berge.webp
 ```
 
-- `.trash` ist in der Galerie verborgen und nicht abrufbar.
-- Es gibt keine automatische Leerung, kein endgültiges Löschen und keine Wiederherstellung in der Oberfläche.
-- Wiederherstellen: Pfad aus `original-path.txt` lesen, Datei manuell zurückverschieben (nichts überschreiben), Galerie neu laden.
-- Verschoben wird per Rename. Über Dateisystemgrenzen (z. B. gemountete Unterverzeichnisse) schlägt das fehl.
-- Alte Thumbnails und Vorschauen bleiben im Cache.
-- Der Papierkorb ersetzt kein Backup.
+- `.trash` is hidden in the gallery and not retrievable.
+- There is no automatic emptying, no permanent deletion and no restore in the UI.
+- To restore: read the path from `original-path.txt`, move the file back manually (never overwrite), reload the gallery.
+- Moving uses rename. Across filesystem boundaries (e.g. mounted subdirectories) it fails.
+- Old thumbnails and previews remain in the cache.
+- The trash is not a backup.
 
-## Verhalten und Grenzen
+## Behavior and limits
 
-- Formate: JPG, JPEG, statisches WebP (Groß-/Kleinschreibung egal). Keine animierten WebP.
-- Das Verzeichnis wird bei jedem Aufruf neu gelesen.
-- Thumbnail und Vorschau sind JPEG (Transparenz wird weiß), werden beim ersten Abruf erzeugt, nie hochskaliert und nach EXIF gedreht.
-- Cache-Schlüssel: Pfad, Größe, mtime und Zielgrößen. Ändert sich ein Bild bei gleicher Größe und mtime, den Cache leeren.
-- Alte Cache-Varianten werden nicht bereinigt. Bei gestopptem Dienst darf der Cache gelöscht werden.
-- Das Pixellimit ist keine harte RAM-Grenze.
-- Versteckte Pfade und Symlinks werden auch bei direktem Aufruf abgewiesen. `os.Root` beschränkt den Dateizugriff auf die Fotowurzel.
-- Nur vertrauenswürdige lokale Bestände verwenden.
-- Defekte Dateien bleiben sichtbar, erhalten aber kein Thumbnail.
-- Nicht enthalten: Uploads, Kommentare, Suche, Piwigo-Kompatibilität.
+- Formats: JPG, JPEG, static WebP (case-insensitive). No animated WebP.
+- The directory is re-read on every request.
+- Thumbnails and previews are JPEG (transparency becomes white), created on first request, never upscaled, EXIF-rotated.
+- Cache key: path, size, mtime and target sizes. If an image changes with identical size and mtime, clear the cache.
+- Old cache variants are not cleaned up. The cache may be deleted while the service is stopped.
+- The pixel limit is not a hard RAM limit.
+- Hidden paths and symlinks are rejected even on direct requests. `os.Root` confines file access to the photo root.
+- Use trusted local collections only.
+- Broken files stay visible but get no thumbnail.
+- Not included: uploads, comments, search, Piwigo compatibility.
 
 ## systemd (optional)
 
-Binary nach `/usr/local/bin/vgallery` kopieren, Dienst unter dem Systembenutzer `vgallery` laufen lassen. TLS terminiert am Reverse Proxy.
+Copy the binary to `/usr/local/bin/vgallery` and run the service as system user `vgallery`. TLS terminates at the reverse proxy.
 
-Anpassungen für diese Version:
+Required changes for this version:
 
-- `VGALLERY_USER` und `VGALLERY_PASSWORD_FILE` aus der Unit entfernen.
-- Der Dienst braucht Lese- und Durchquerungsrechte auf die Fotos. Für den Papierkorb braucht er zusätzlich Schreibrechte auf Quellverzeichnisse, Fotowurzel und `.trash`.
-- Die Passwortdatei muss für den Dienst lesbar sein und darf nicht in der Fotowurzel liegen.
-- Schreibgeschützte Mounts oder Sandbox-Regeln für `/var/www/vgallery` verhindern den Papierkorb. `ReadWritePaths` ersetzt keine Unix-Rechte.
+- Remove `VGALLERY_USER` and `VGALLERY_PASSWORD_FILE` from the unit.
+- The service needs read and traverse permissions on the photos. For the trash it also needs write permissions on source directories, the photo root and `.trash`.
+- The password file must be readable by the service and must not be inside the photo root.
+- Read-only mounts or sandbox rules for `/var/www/vgallery` prevent trash actions. `ReadWritePaths` does not replace Unix permissions.
 
 ```bash
 sudo systemctl edit vgallery
@@ -137,7 +137,7 @@ sudo systemctl edit vgallery
 ReadWritePaths=/var/www/vgallery
 ```
 
-Erstinstallation:
+First installation:
 
 ```bash
 sudo cp vgallery.service /etc/systemd/system/
@@ -145,7 +145,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now vgallery
 ```
 
-Nach Änderungen:
+After changes:
 
 ```bash
 sudo systemctl daemon-reload
@@ -153,14 +153,14 @@ sudo systemctl restart vgallery
 journalctl -u vgallery -f
 ```
 
-## Testen
+## Testing
 
-Die Version wurde nicht gebaut oder getestet (kein Go-Compiler in der Erstellungsumgebung). Vor dem Einsatz mit einer Kopie der Bilder prüfen:
+This version has not been built or tested (no Go compiler in the authoring environment). Before use, test with a copy of your images:
 
-- Ohne Anmeldung sind Galerie und Originale erreichbar, die Papierkorb-Schaltfläche fehlt.
-- `POST /trash` wird ohne Sitzung oder ohne gültigen CSRF-Token abgewiesen.
-- Die Anmeldung über HTTPS funktioniert mit Secure-Cookie.
-- Ein Vorgang verschiebt nur das gewählte Bild und legt `original-path.txt` an.
-- `.trash`, versteckte Pfade und Symlinks sind per HTTP nicht erreichbar.
-- Fehlende Schreibrechte und Moves über Dateisystemgrenzen liefern einen Fehler.
-- Nach einem Neustart sind alte Sitzungscookies ungültig.
+- Without login, the gallery and originals are reachable and the trash button is absent.
+- `POST /trash` is rejected without a session or without a valid CSRF token.
+- Login over HTTPS works with the secure cookie.
+- An action moves only the chosen image and creates `original-path.txt`.
+- `.trash`, hidden paths and symlinks are unreachable via HTTP.
+- Missing write permissions and cross-filesystem moves return an error.
+- After a restart, old session cookies are invalid.
