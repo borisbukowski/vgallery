@@ -287,6 +287,10 @@
     }
 
     @media (max-width: 500px) {
+      footer {
+        padding: 8px 12px 24px;
+      }
+
       .header-content,
       main {
         padding: 12px;
@@ -334,6 +338,15 @@
       .album-cover img {
         transition: none;
       }
+    }
+    footer {
+      max-width: 1500px;
+      margin: 0 auto;
+      padding: 8px 20px 28px;
+      color: #b8c0cc;
+      font-size: 14px;
+      text-align: center;
+      overflow-wrap: anywhere;
     }
   </style>
 </head>
@@ -415,6 +428,19 @@
       <p>Für die große Bildvorschau muss JavaScript aktiviert sein.</p>
     </noscript>
   </main>
+
+  <footer>
+    <p>
+      Fotos &copy; Boris Bukowski
+      (<a href="mailto:boris@bukowski.xyz">boris@bukowski.xyz</a>),
+      lizenziert unter
+      <a
+        href="https://creativecommons.org/licenses/by-sa/4.0/deed.de"
+        rel="license noopener"
+        target="_blank"
+      >CC BY-SA 4.0</a>.
+    </p>
+  </footer>
 
   <dialog id="lightbox" aria-label="Bildvorschau">
     <div class="viewer">
