@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,6 +14,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -41,6 +43,7 @@ var (
 	secureCookie   bool
 	sessionMu      sync.Mutex
 	sessions       = make(map[string]time.Time)
+	orderMu        sync.Mutex
 
 	cache string
 	title string
@@ -67,6 +70,7 @@ type Item struct {
 
 type Page struct {
 	Admin     bool
+	OrderURL  string
 	CSRFToken string
 	Title     string
 	Current   string
@@ -217,6 +221,176 @@ func hasImages(dir string) bool {
 	return false
 }
 
+// orderFileName stores the manual album order of one folder. It is a plain text
+// file with one directory name per line. The leading dot hides it from the gallery.
+const (
+	orderFileName = ".vgallery-order.txt"
+	maxOrderBytes = 1 << 20
+)
+
+// readOrder returns the saved album names of a folder, without duplicates.
+// A missing, oversized, or non-regular file means "no manual order".
+func readOrder(dir string) []string {
+	name := filepath.Join(dir, orderFileName)
+	st, err := root.Lstat(name)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > maxOrderBytes {
+		return nil
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var names []string
+	seen := make(map[string]bool)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxOrderBytes))
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		// Names are taken literally; there are no comment lines.
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		names = append(names, line)
+	}
+	return names
+}
+
+// sortItems puts albums first. Albums listed in the order file keep that order;
+// albums that are not listed (for example newly created folders) follow at the
+// end in the default order. Images always use the default order.
+func sortItems(items []Item, order []string) {
+	rank := make(map[string]int, len(order))
+	for i, name := range order {
+		rank[name] = i
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+
+		if a.Album != b.Album {
+			return a.Album
+		}
+
+		if a.Album {
+			ra, okA := rank[a.Name]
+			rb, okB := rank[b.Name]
+			if okA && okB {
+				return ra < rb
+			}
+			if okA != okB {
+				return okA
+			}
+		}
+
+		return a.Name > b.Name
+	})
+}
+
+// visibleAlbums returns the album names that browse would show for a folder and
+// that can be written to the order file.
+func visibleAlbums(dir string) (map[string]bool, error) {
+	f, err := root.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := f.ReadDir(-1)
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	albums := make(map[string]bool)
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") ||
+			entry.Type()&os.ModeSymlink != 0 ||
+			!entry.IsDir() ||
+			strings.ContainsAny(name, "\r\n") ||
+			!hasImages(filepath.Join(dir, name)) {
+			continue
+		}
+		albums[name] = true
+	}
+	return albums, nil
+}
+
+// saveOrder stores the album order of one folder atomically. The request body is
+// a JSON array that must contain exactly the albums currently shown; if folders
+// were added or removed in the meantime, the admin must reload the page.
+func saveOrder(w http.ResponseWriter, r *http.Request) {
+	p, err := requestPath(r)
+	if err != nil {
+		http.Error(w, "Invalid path", http.StatusBadRequest)
+		return
+	}
+	if st, err := root.Stat(p); err != nil || !st.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxOrderBytes)
+	var names []string
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&names); err != nil || decoder.More() {
+		http.Error(w, "Invalid order data", http.StatusBadRequest)
+		return
+	}
+
+	// Serialize writers so concurrent saves cannot interleave.
+	orderMu.Lock()
+	defer orderMu.Unlock()
+
+	albums, err := visibleAlbums(p)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !albums[name] || seen[name] {
+			http.Error(w, "Folder list changed; reload the page", http.StatusConflict)
+			return
+		}
+		seen[name] = true
+	}
+	if len(seen) != len(albums) {
+		http.Error(w, "Folder list changed; reload the page", http.StatusConflict)
+		return
+	}
+
+	var content strings.Builder
+	for _, name := range names {
+		content.WriteString(name)
+		content.WriteByte('\n')
+	}
+
+	// Write a temporary file in the same folder, then rename it into place.
+	tmp := filepath.Join(p, ".order-"+rand.Text()+".tmp")
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err == nil {
+		_, writeErr := f.WriteString(content.String())
+		closeErr := f.Close()
+		err = writeErr
+		if err == nil {
+			err = closeErr
+		}
+	}
+	if err == nil {
+		err = root.Rename(tmp, filepath.Join(p, orderFileName))
+	}
+	if err != nil {
+		root.Remove(tmp)
+		log.Printf("save order %q: %v", p, err)
+		http.Error(w, "Cannot save order; see server log", http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf("saved album order for %q (%d albums)", p, len(names))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // browse renders the public gallery with optional authenticated admin controls.
 func browse(w http.ResponseWriter, r *http.Request) {
 	p, err := requestPath(r)
@@ -240,6 +414,7 @@ func browse(w http.ResponseWriter, r *http.Request) {
 
 	data := Page{
 		Admin:     isAdmin(r),
+		OrderURL:  link("/admin/order", filepath.ToSlash(p)),
 		CSRFToken: csrfToken,
 		Title:     title,
 		Current:   filepath.ToSlash(p),
@@ -279,15 +454,7 @@ func browse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sort.Slice(data.Items, func(i, j int) bool {
-		a, b := data.Items[i], data.Items[j]
-
-		if a.Album != b.Album {
-			return a.Album
-		}
-
-		return a.Name > b.Name
-	})
+	sortItems(data.Items, readOrder(p))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -838,6 +1005,7 @@ func main() {
 	mux.HandleFunc("GET /preview", derivative)
 	mux.HandleFunc("GET /admin/login", adminLogin)
 	mux.HandleFunc("POST /trash", requireAdmin(trashImage))
+	mux.HandleFunc("POST /admin/order", requireAdmin(saveOrder))
 
 	handler := http.HandlerFunc(func(
 		w http.ResponseWriter,

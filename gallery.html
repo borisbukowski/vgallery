@@ -339,6 +339,52 @@
         transition: none;
       }
     }
+    /* Admin: album order */
+    .order-panel {
+      margin: 0 0 20px;
+      padding: 12px 16px;
+      border: 1px solid #333;
+      border-radius: 10px;
+      background: #1b1f25;
+    }
+
+    .order-panel summary {
+      cursor: pointer;
+    }
+
+    .order-panel ol {
+      margin: 12px 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .order-panel li {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      border-bottom: 1px solid #2a3038;
+    }
+
+    .order-panel li span {
+      flex: 1;
+      overflow-wrap: anywhere;
+    }
+
+    .order-panel button {
+      padding: 6px 12px;
+      border: 1px solid #46505e;
+      border-radius: 6px;
+      background: #252c35;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .order-panel button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
     footer {
       max-width: 1500px;
       margin: 0 auto;
@@ -372,6 +418,23 @@
   </header>
 
   <main>
+    {{if .Admin}}
+    <details id="order-panel" class="order-panel" data-url="{{.OrderURL}}">
+      <summary>Alben sortieren (Admin)</summary>
+      <ol>
+        {{range .Items}}{{if .Album}}
+        <li data-name="{{.Name}}">
+          <span>{{.Name}}</span>
+          <button type="button" class="up" aria-label="Nach oben: {{.Name}}">&uarr;</button>
+          <button type="button" class="down" aria-label="Nach unten: {{.Name}}">&darr;</button>
+        </li>
+        {{end}}{{end}}
+      </ol>
+      <button type="button" id="order-save" disabled>Reihenfolge speichern</button>
+      <span id="order-status" role="status" aria-live="polite"></span>
+    </details>
+    {{end}}
+
     <div class="grid">
       {{range .Items}}
         {{if .Album}}
@@ -620,6 +683,69 @@
           }
         }
       });
+
+      // Admin: reorder albums with buttons and save the order as a text file.
+      const orderPanel = document.querySelector("#order-panel");
+      if (orderPanel) {
+        const orderList = orderPanel.querySelector("ol");
+        const orderSave = orderPanel.querySelector("#order-save");
+        const orderStatus = orderPanel.querySelector("#order-status");
+
+        if (orderList.children.length < 2) {
+          orderPanel.remove();
+        } else {
+          const refreshOrderButtons = () => {
+            const rows = Array.from(orderList.children);
+            rows.forEach((row, index) => {
+              row.querySelector(".up").disabled = index === 0;
+              row.querySelector(".down").disabled = index === rows.length - 1;
+            });
+          };
+
+          orderList.addEventListener("click", event => {
+            const button = event.target.closest("button");
+            if (!button) return;
+            const row = button.closest("li");
+
+            if (button.classList.contains("up") && row.previousElementSibling) {
+              orderList.insertBefore(row, row.previousElementSibling);
+            } else if (button.classList.contains("down") && row.nextElementSibling) {
+              orderList.insertBefore(row.nextElementSibling, row);
+            } else {
+              return;
+            }
+
+            refreshOrderButtons();
+            orderSave.disabled = false;
+            orderStatus.textContent = "";
+          });
+
+          orderSave.addEventListener("click", async () => {
+            const names = Array.from(orderList.children).map(row => row.dataset.name);
+            orderSave.disabled = true;
+            orderStatus.textContent = "Wird gespeichert …";
+
+            try {
+              const response = await fetch(orderPanel.dataset.url, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-CSRF-Token": csrfToken
+                },
+                body: JSON.stringify(names)
+              });
+              if (!response.ok) throw new Error(await response.text());
+              window.location.reload();
+            } catch (error) {
+              orderSave.disabled = false;
+              orderStatus.textContent = "Speichern fehlgeschlagen: " + error.message;
+            }
+          });
+
+          refreshOrderButtons();
+        }
+      }
 
       previous.addEventListener("click", () => {
         show(current - 1);
