@@ -12,20 +12,20 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
                           ┌───────────────────────────┼──────────────────────────┐
                           │                           │                          │
                    photo directory              derivative cache            htpasswd file
-                  (read, trash moves)         (thumbnails, previews)       (admin accounts)
+                  (read, trash moves, order file)         (thumbnails, previews)       (admin accounts)
 ```
 
 - No database and no import step: the directory tree is read on every page request.
 - Subdirectories are albums; images are `.jpg`, `.jpeg`, `.webp` (case-insensitive).
 - Thumbnails and previews are generated on first request and stored in a cache directory outside the photo tree.
-- The public gallery needs no login. Only `POST /trash` requires an admin session.
+- The public gallery needs no login. Only the admin routes (`POST /trash`, `POST /admin/order`) require an admin session.
 - The HTML template is embedded with `//go:embed gallery.html`; changing it requires a rebuild.
 
 ## 2. Command-line flags
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-dir` | `/var/www/vgallery` | Photo root. Needs write access for trash moves. |
+| `-dir` | `/var/www/vgallery` | Photo root. Needs write access for trash moves and the album order file. |
 | `-listen` | `127.0.0.1:8080` | HTTP listen address. |
 | `-cache` | user cache dir + `/vgallery` | Derivative cache; must be outside `-dir`. |
 | `-title` | `Fotogalerie` | Page title. |
@@ -34,9 +34,11 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
 | `-workers` | `2` | Maximum concurrent image conversions. |
 | `-max-pixels` | `60000000` | Maximum source pixels per image. |
 | `-secure-cookie` | `true` | Sets the `Secure` flag on the admin cookie. Disable only for local HTTP tests. |
-| `-htpasswd` | `/etc/vgallery/htpasswd` | Apache htpasswd file with bcrypt entries. |
+| `-htpasswd` | `/etc/vgallery/htpasswd` | Apache htpasswd file with bcrypt entries. Under systemd it can be `%d/htpasswd` (see section 12). |
 
 `~` and `~/…` are expanded in `-dir`, `-cache`, and `-htpasswd`.
+
+The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeaderBytes` 1 MiB. There is no read or write timeout.
 
 ## 3. HTTP routes
 
@@ -48,9 +50,10 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
 | `GET /original?p=…` | public | `original` | Unmodified source file, including any EXIF/GPS data. |
 | `GET /admin/login` | Basic auth | `adminLogin` | Verifies credentials, sets session cookie, redirects to `/`. |
 | `POST /trash?p=…` | session + CSRF | `requireAdmin(trashImage)` | Moves an image to `.trash`. |
+| `POST /admin/order?p=…` | session + CSRF | `requireAdmin(saveOrder)` | Saves the album order of folder `p` (JSON array of names). |
 | `GET /robots.txt` | public | inline | `Disallow: /` for all crawlers. |
 
-All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `img-src 'self'`, inline styles/scripts allowed, no framing). External images, such as licence badges, are therefore blocked.
+All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `connect-src 'self'`, `img-src 'self'`, inline styles/scripts allowed, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`). External images, such as licence badges, are therefore blocked.
 
 ## 4. Global state
 
@@ -62,6 +65,7 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 | `slots` | `chan struct{}` | Counting semaphore limiting concurrent conversions to `-workers`. |
 | `locks` | `[128]sync.Mutex` | Striped locks; one is selected by the first byte of the cache key. |
 | `trashMu` | `sync.Mutex` | Serializes trash moves. |
+| `orderMu` | `sync.Mutex` | Serializes writes of the album order file. |
 | `csrfToken` | `string` | Random token generated at startup; shared by all sessions. |
 | `adminPasswords` | `map[string][]byte` | Username → bcrypt hash, loaded once at startup. |
 | `sessions` | `map[string]time.Time` | Session token → expiry; in memory only. |
@@ -71,7 +75,7 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 
 `Item` describes one entry in a folder: `Name`, `Link` (album URL), `Thumb`, `Preview`, `Original`, `Trash` (all URLs with an escaped `p` query parameter), and `Album`.
 
-`Page` is the template input: `Admin`, `CSRFToken`, `Title`, `Current`, `Parent`, `HasParent`, and `Items`.
+`Page` is the template input: `Admin`, `OrderURL`, `CSRFToken`, `Title`, `Current`, `Parent`, `HasParent`, and `Items`.
 
 ## 6. Functions
 
@@ -95,8 +99,17 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 - `browse`: lists a folder and renders the template.
   - Skips hidden entries and symlinks.
   - Shows folders as albums only if `hasImages` is true.
-  - Sorts albums before images, then by name in descending order.
+  - Sorts with `sortItems`: albums before images; albums in the saved order (see "Album order"), unlisted albums and all images by name in descending order.
   - Sends `Cache-Control: no-store` and `Vary: Cookie`, because admin controls depend on the session.
+
+### Album order
+
+The order of albums is stored per folder in `.vgallery-order.txt` (constant `orderFileName`): one folder name per line, taken literally, no comments. The leading dot hides it from every route.
+
+- `readOrder(dir)`: returns the names without duplicates. A missing, oversized (> `maxOrderBytes` = 1 MiB) or non-regular file means "no manual order".
+- `sortItems(items, order)`: albums first; listed albums keep the file order, unlisted ones follow by name descending; images always by name descending.
+- `visibleAlbums(dir)`: the album names `browse` would show (not hidden, not symlinks, no line breaks in the name, `hasImages`).
+- `saveOrder`: for `POST /admin/order`. Validates the path, reads a JSON array (limit 1 MiB, no trailing data) and, under `orderMu`, requires it to contain exactly the currently visible albums once each; otherwise it answers `409` ("Folder list changed; reload the page"). It writes `.order-<random>.tmp` in the same folder (`O_EXCL`, `0644`), renames it over the order file and answers `204`. On failure the temporary file is removed and the error is logged.
 
 ### Image delivery
 
@@ -157,7 +170,7 @@ Files are stored as `<hex key>-thumb.jpg` and `<hex key>-preview.jpg` in the cac
 - Handlers run concurrently, one goroutine per request.
 - A per-key striped lock prevents duplicate rendering of the same image. Different images can share a lock (128 stripes) and then serialize.
 - The `slots` channel caps the number of simultaneous conversions. While waiting for a slot the request still holds its stripe lock.
-- Session data is protected by `sessionMu`; trash operations by `trashMu`.
+- Session data is protected by `sessionMu`; trash operations by `trashMu`; order file writes by `orderMu`.
 - Rendering continues once started, even if the client disconnects. Only the wait for a slot observes cancellation.
 - Restarting the service interrupts running conversions.
 
@@ -166,6 +179,7 @@ Files are stored as `<hex key>-thumb.jpg` and `<hex key>-preview.jpg` in the cac
 - Server-rendered with `html/template`, so values are context-escaped.
 - A CSS block and an inline script live in the same file (permitted by the CSP).
 - Albums render as links; images render as buttons carrying `data-preview`, `data-original`, `data-trash`, and `data-name`.
+- When `Admin` is true, an order panel (`<details>`, `data-url` = `OrderURL`) lists the albums with up/down buttons. "Reihenfolge speichern" sends the names as JSON with the `X-CSRF-Token` header and reloads the page on success. The script removes the panel when the folder has fewer than two albums.
 - The lightbox (`<dialog>`) supports previous/next buttons, arrow keys, Home/End, and Escape.
 - When `Admin` is true, a "move to trash" button appears. It confirms, sends `POST` with the `X-CSRF-Token` header, and removes the image from the page only after a successful response. The viewer is locked while the request runs.
 - The footer shows the CC BY-SA 4.0 notice for the photos and a link to the project repository.
@@ -177,7 +191,7 @@ Controls present in the code:
 - `os.Root` confines file access to the photo tree.
 - Paths are validated; hidden components and symlinks are rejected.
 - Admin passwords are stored as bcrypt hashes; the server refuses to start with missing or invalid credentials.
-- Trash requests need a session cookie and a CSRF token. The cookie is `HttpOnly` and `SameSite=Strict`.
+- Trash and order requests need a session cookie and a CSRF token. The cookie is `HttpOnly` and `SameSite=Strict`.
 - Rendering has size, pixel, and concurrency limits.
 
 Known limitations:
@@ -188,7 +202,7 @@ Known limitations:
 - There is no logout. Sessions last eight hours and disappear on restart.
 - The CSRF token is one per process, not one per session.
 - Every account in the htpasswd file is a full admin.
-- Credentials are read only at startup; changes need a restart.
+- Credentials are read only at startup; changes need a restart. With `LoadCredential` the service also gets its private copy only at start.
 - Do not let untrusted local users modify the photo tree while the service runs.
 - ETags are metadata-based and weak, not content hashes.
 
@@ -212,6 +226,8 @@ CGO_ENABLED=0 go build -trimpath -o vgallery .
     -listen 127.0.0.1:8080 -htpasswd /etc/vgallery/htpasswd
 ```
 
+Under systemd the unit shipped as `vgallery.service` passes the password file with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and starts the program with `-htpasswd %d/htpasswd` (`%d` is the credentials directory; systemd ≥ 247). The source file can stay `root:root`, mode `600`; the service user gets a private runtime copy. The old `VGALLERY_USER`/`VGALLERY_PASSWORD_FILE` variables and the `admin-password` credential are no longer used.
+
 Manual checks after changes:
 
 1. `/thumb`, `/preview`, and `/original` return `200`, valid images, and `Cache-Control`/`ETag` headers.
@@ -219,4 +235,6 @@ Manual checks after changes:
 3. `POST /trash` without a session returns `401`; with a session but no token it returns `403`.
 4. Requests for `.trash`, `..`, and symlink paths are rejected.
 5. A moved image appears under `.trash/<id>/` with its `original-path.txt`.
-6. Admin controls are hidden when not logged in.
+6. Admin controls (trash button, order panel) are hidden when not logged in.
+7. `POST /admin/order` without a session returns `401`; without the token `403`; with a list that misses or adds a folder `409`.
+8. A saved order creates a hidden `.vgallery-order.txt`; it is not reachable via any route and no `.order-*.tmp` stays behind.

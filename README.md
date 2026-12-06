@@ -74,7 +74,7 @@ The proxy must forward `Authorization` headers and cookies.
 - Public: `/`, `/thumb`, `/preview`, `/original`.
 - Log in via "Admin anmelden" (`/admin/login`) using HTTP Basic Auth. The server then sets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure`).
 - Sessions live in RAM and last 8 hours. A restart ends them.
-- `POST /trash` checks session and CSRF token in the backend.
+- `POST /trash` and `POST /admin/order` check session and CSRF token in the backend.
 - There are no roles, no logout and no login rate limit.
 - Basic Auth is not encrypted: use HTTPS. For internet exposure, rate-limit login attempts at the proxy.
 - Login does not protect images from being read. A private gallery needs an access barrier in front of the whole application.
@@ -104,6 +104,16 @@ The original is moved within the photo root, not deleted:
 - Old thumbnails and previews remain in the cache.
 - The trash is not a backup.
 
+## Album order
+
+Albums are sorted by name (descending) by default. In a folder with at least two albums, logged-in admins get the panel "Alben sortieren (Admin)": move albums up or down and save with "Reihenfolge speichern".
+
+- The order is stored per folder in the hidden text file `.vgallery-order.txt` inside the photo tree: one folder name per line, taken literally.
+- Albums that are not listed (for example new folders) follow the listed ones in the default order. Images always use the default order.
+- Only albums that are shown (with at least one image) can be ordered. If folders were added or removed in the meantime, saving fails with "Folder list changed; reload the page".
+- Saving needs write permission on that folder: a temporary `.order-<id>.tmp` is written and renamed. The request checks session and CSRF token.
+- The file is hidden in the gallery and not retrievable, is limited to 1 MiB, and belongs in your backup. Deleting it restores the default order.
+
 ## Behavior and limits
 
 - Formats: JPG, JPEG, static WebP (case-insensitive). No animated WebP.
@@ -124,8 +134,8 @@ Copy the binary to `/usr/local/bin/vgallery` and run the service as system user 
 Required changes for this version:
 
 - Remove `VGALLERY_USER` and `VGALLERY_PASSWORD_FILE` from the unit.
-- The service needs read and traverse permissions on the photos. For the trash it also needs write permissions on source directories, the photo root and `.trash`.
-- The password file must be readable by the service and must not be inside the photo root.
+- The service needs read and traverse permissions on the photos. For the trash it also needs write permissions on source directories, the photo root and `.trash`. Saving the album order needs write permission on the affected folder.
+- Replace the old `LoadCredential=admin-password:…` line with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and start the program with `-htpasswd %d/htpasswd` (systemd ≥ 247). systemd reads the file as root and gives the service a private copy, so it can stay `root:root` with mode `600`. Without `LoadCredential` the file must be readable by the service user. It must not be inside the photo root. Changes need a restart, because the copy is made at start.
 - Read-only mounts or sandbox rules for `/var/www/vgallery` prevent trash actions. `ReadWritePaths` does not replace Unix permissions.
 
 ```bash
@@ -164,3 +174,4 @@ This version has not been built or tested (no Go compiler in the authoring envir
 - `.trash`, hidden paths and symlinks are unreachable via HTTP.
 - Missing write permissions and cross-filesystem moves return an error.
 - After a restart, old session cookies are invalid.
+- Saving the album order writes `.vgallery-order.txt`, the order is applied after reload, and adding or removing a folder in between returns "Folder list changed".

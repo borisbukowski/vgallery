@@ -74,7 +74,8 @@ Anmeldung und Sicherheit
   Secure).
 - Sitzungen liegen im RAM und gelten 8 Stunden. Ein Neustart beendet
   sie.
-- POST /trash prüft im Backend Sitzung und CSRF-Token.
+- POST /trash und POST /admin/order prüfen im Backend Sitzung und
+  CSRF-Token.
 - Es gibt keine Rollen, keinen Logout und kein Login-Limit.
 - Basic Auth ist unverschlüsselt: HTTPS verwenden. Bei Internetzugang
   Anmeldeversuche am Proxy begrenzen.
@@ -107,6 +108,29 @@ Das Original wird innerhalb der Fotowurzel verschoben, nicht gelöscht:
 - Alte Thumbnails und Vorschauen bleiben im Cache.
 - Der Papierkorb ersetzt kein Backup.
 
+Albumreihenfolge
+
+Alben sind standardmäßig nach Name absteigend sortiert. In einem Ordner
+mit mindestens zwei Alben erhalten angemeldete Admins das Feld „Alben
+sortieren (Admin)“: Alben nach oben oder unten schieben und mit
+„Reihenfolge speichern“ sichern.
+
+- Die Reihenfolge liegt pro Ordner in der versteckten Textdatei
+  .vgallery-order.txt im Fotoverzeichnis: ein Ordnername pro Zeile,
+  wörtlich.
+- Nicht aufgeführte Alben (z. B. neue Ordner) folgen den aufgeführten in
+  der Standardreihenfolge. Bilder bleiben immer in der
+  Standardreihenfolge.
+- Nur sichtbare Alben (mit mindestens einem Bild) lassen sich sortieren.
+  Wurden Ordner inzwischen hinzugefügt oder entfernt, schlägt das
+  Speichern mit „Folder list changed; reload the page“ fehl.
+- Das Speichern braucht Schreibrechte auf den Ordner: eine temporäre
+  .order-<id>.tmp wird geschrieben und umbenannt. Der Aufruf prüft
+  Sitzung und CSRF-Token.
+- Die Datei ist in der Galerie verborgen und nicht abrufbar, auf 1 MiB
+  begrenzt und gehört ins Backup. Löschen stellt die Standardreihenfolge
+  wieder her.
+
 Verhalten und Grenzen
 
 - Formate: JPG, JPEG, statisches WebP (Groß-/Kleinschreibung egal).
@@ -135,9 +159,16 @@ Anpassungen für diese Version:
 - VGALLERY_USER und VGALLERY_PASSWORD_FILE aus der Unit entfernen.
 - Der Dienst braucht Lese- und Durchquerungsrechte auf die Fotos. Für
   den Papierkorb braucht er zusätzlich Schreibrechte auf
-  Quellverzeichnisse, Fotowurzel und .trash.
-- Die Passwortdatei muss für den Dienst lesbar sein und darf nicht in
-  der Fotowurzel liegen.
+  Quellverzeichnisse, Fotowurzel und .trash. Das Speichern der
+  Albumreihenfolge braucht Schreibrechte auf den betroffenen Ordner.
+- Die alte Zeile LoadCredential=admin-password:… durch
+  LoadCredential=htpasswd:/etc/vgallery/htpasswd ersetzen und das
+  Programm mit -htpasswd %d/htpasswd starten (systemd ≥ 247). systemd
+  liest die Datei als root und gibt dem Dienst eine private Kopie, die
+  Datei kann daher root:root mit Modus 600 bleiben. Ohne LoadCredential
+  muss sie für den Dienstbenutzer lesbar sein. Sie darf nicht in der
+  Fotowurzel liegen. Änderungen erfordern einen Neustart, da die Kopie
+  beim Start entsteht.
 - Schreibgeschützte Mounts oder Sandbox-Regeln für /var/www/vgallery
   verhindern den Papierkorb. ReadWritePaths ersetzt keine Unix-Rechte.
 
@@ -174,3 +205,6 @@ Erstellungsumgebung). Vor dem Einsatz mit einer Kopie der Bilder prüfen:
 - Fehlende Schreibrechte und Moves über Dateisystemgrenzen liefern einen
   Fehler.
 - Nach einem Neustart sind alte Sitzungscookies ungültig.
+- Das Speichern der Albumreihenfolge schreibt .vgallery-order.txt, die
+  Reihenfolge gilt nach dem Neuladen, und ein dazwischen hinzugefügter
+  oder entfernter Ordner liefert „Folder list changed“.
