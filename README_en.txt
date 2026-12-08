@@ -7,15 +7,13 @@ A lightweight Go web gallery for JPEG and static WebP files. No database, no imp
 
 Build
 
-Requirement: Go ≥ 1.25 (internet access for modules on the first build).
+Requirement: Go ≥ 1.26 (as in go.mod; internet access for modules on the first build).
 
 ```bash
-go get golang.org/x/crypto/bcrypt
-go mod tidy
 CGO_ENABLED=0 go build -trimpath -o vgallery .
 ```
 
-gallery.html is embedded at build time, so rebuild after template changes. An old auth.go is no longer needed and can be deleted.
+gallery.html is embedded at build time, so rebuild after template changes.
 
 Admin access
 
@@ -25,7 +23,6 @@ On startup the app reads /etc/vgallery/htpasswd (use -htpasswd for another path)
 - All users have the same admin rights.
 - A missing, empty or invalid file prevents startup.
 - Changes require a restart, which also ends all sessions.
-- VGALLERY_USER and VGALLERY_PASSWORD_FILE are no longer used.
 
 Setup (Debian/Ubuntu, service user and group vgallery already exist):
 
@@ -131,12 +128,13 @@ systemd (optional)
 
 Copy the binary to /usr/local/bin/vgallery and run the service as system user vgallery. TLS terminates at the reverse proxy.
 
-Required changes for this version:
+Notes:
 
-- Remove VGALLERY_USER and VGALLERY_PASSWORD_FILE from the unit.
 - The service needs read and traverse permissions on the photos. For the trash it also needs write permissions on source directories, the photo root and .trash. Saving the album order needs write permission on the affected folder.
-- Replace the old LoadCredential=admin-password:… line with LoadCredential=htpasswd:/etc/vgallery/htpasswd and start the program with -htpasswd %d/htpasswd (systemd ≥ 247). systemd reads the file as root and gives the service a private copy, so it can stay root:root with mode 600. Without LoadCredential the file must be readable by the service user. It must not be inside the photo root. Changes need a restart, because the copy is made at start.
+- The shipped unit passes the password file with LoadCredential=htpasswd:/etc/vgallery/htpasswd and starts the program with -htpasswd %d/htpasswd (systemd ≥ 247). systemd reads the file as root and gives the service a private copy, so it can stay root:root with mode 600. Without LoadCredential the file must be readable by the service user. It must not be inside the photo root. Changes need a restart, because the copy is made at start.
 - Read-only mounts or sandbox rules for /var/www/vgallery prevent trash actions. ReadWritePaths does not replace Unix permissions.
+
+The shipped unit already sets ReadWritePaths=/var/www/vgallery. For a custom unit, add it with:
 
 ```bash
 sudo systemctl edit vgallery
@@ -165,7 +163,7 @@ journalctl -u vgallery -f
 
 Testing
 
-This version has not been built or tested (no Go compiler in the authoring environment). Before use, test with a copy of your images:
+Before first use and after changes, test with a copy of your images:
 
 - Without login, the gallery and originals are reachable and the trash button is absent.
 - POST /trash is rejected without a session or without a valid CSRF token.

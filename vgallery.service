@@ -1,7 +1,7 @@
 [Unit]
 Description=vgallery public photo gallery with authenticated admin actions
 After=network.target
-RequiresMountsFor=/srv/photos
+RequiresMountsFor=/var/www/vgallery
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -24,7 +24,7 @@ UMask=0077
 # HTTPS terminates at a reverse proxy. Keep secure cookies enabled.
 # For local HTTP testing only, change -secure-cookie=true to false.
 ExecStart=/usr/local/bin/vgallery \
-    -dir /srv/photos \
+    -dir /var/www/vgallery \
     -cache /var/cache/vgallery \
     -htpasswd %d/htpasswd \
     -listen 127.0.0.1:8080 \
@@ -40,7 +40,7 @@ TimeoutStopSec=15s
 # Moving originals to .trash requires writable source directories.
 # This allow-list does not grant Unix filesystem permissions.
 ProtectSystem=strict
-ReadWritePaths=/srv/photos
+ReadWritePaths=/var/www/vgallery
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true

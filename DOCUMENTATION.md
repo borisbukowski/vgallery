@@ -2,7 +2,7 @@
 
 Technical reference for the Go sources of vgallery: a database-free web gallery for JPEG and static WebP files with public browsing and admin-only "move to trash".
 
-Scope: `main.go` and the embedded template `gallery.html`. Requires Go 1.25 or newer (`os.Root`, `rand.Text`).
+Scope: `main.go` and the embedded template `gallery.html`. Requires Go 1.26 or newer, as set in `go.mod` (`os.Root` and `rand.Text` need Go 1.24).
 
 ## 1. Overview
 
@@ -53,7 +53,7 @@ The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeader
 | `POST /admin/order?p=…` | session + CSRF | `requireAdmin(saveOrder)` | Saves the album order of folder `p` (JSON array of names). |
 | `GET /robots.txt` | public | inline | `Disallow: /` for all crawlers. |
 
-All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `connect-src 'self'`, `img-src 'self'`, inline styles/scripts allowed, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`). External images, such as licence badges, are therefore blocked.
+All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `connect-src 'self'`, `img-src 'self'`, inline styles/scripts allowed, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`). External resources such as images from other hosts are therefore blocked.
 
 ## 4. Global state
 
@@ -182,7 +182,7 @@ Files are stored as `<hex key>-thumb.jpg` and `<hex key>-preview.jpg` in the cac
 - When `Admin` is true, an order panel (`<details>`, `data-url` = `OrderURL`) lists the albums with up/down buttons. "Reihenfolge speichern" sends the names as JSON with the `X-CSRF-Token` header and reloads the page on success. The script removes the panel when the folder has fewer than two albums.
 - The lightbox (`<dialog>`) supports previous/next buttons, arrow keys, Home/End, and Escape.
 - When `Admin` is true, a "move to trash" button appears. It confirms, sends `POST` with the `X-CSRF-Token` header, and removes the image from the page only after a successful response. The viewer is locked while the request runs.
-- The footer shows the CC BY-SA 4.0 notice for the photos and a link to the project repository.
+- The footer shows the photo copyright line (author and e-mail) and a link to the project repository.
 
 ## 10. Security model
 
@@ -226,7 +226,7 @@ CGO_ENABLED=0 go build -trimpath -o vgallery .
     -listen 127.0.0.1:8080 -htpasswd /etc/vgallery/htpasswd
 ```
 
-Under systemd the unit shipped as `vgallery.service` passes the password file with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and starts the program with `-htpasswd %d/htpasswd` (`%d` is the credentials directory; systemd ≥ 247). The source file can stay `root:root`, mode `600`; the service user gets a private runtime copy. The old `VGALLERY_USER`/`VGALLERY_PASSWORD_FILE` variables and the `admin-password` credential are no longer used.
+Under systemd the unit shipped as `vgallery.service` passes the password file with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and starts the program with `-htpasswd %d/htpasswd` (`%d` is the credentials directory; systemd ≥ 247). The source file can stay `root:root`, mode `600`; the service user gets a private runtime copy.
 
 Manual checks after changes:
 

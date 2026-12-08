@@ -8,14 +8,12 @@ Datenbank, ohne Import: Unterverzeichnisse sind Alben.
 
 Build
 
-Voraussetzung: Go ≥ 1.25 (beim ersten Build Internet für Module).
+Voraussetzung: Go ≥ 1.26 (wie in go.mod; beim ersten Build Internet für
+Module).
 
-    go get golang.org/x/crypto/bcrypt
-    go mod tidy
     CGO_ENABLED=0 go build -trimpath -o vgallery .
 
-gallery.html wird eingebettet. Nach Template-Änderungen neu bauen. Eine
-alte auth.go wird nicht mehr benötigt und kann gelöscht werden.
+gallery.html wird eingebettet. Nach Template-Änderungen neu bauen.
 
 Admin-Zugang
 
@@ -26,7 +24,6 @@ Beim Start wird /etc/vgallery/htpasswd gelesen (anderer Pfad:
 - Alle Benutzer haben dieselben Admin-Rechte.
 - Eine fehlende, leere oder ungültige Datei verhindert den Start.
 - Änderungen erfordern einen Neustart und beenden alle Sitzungen.
-- VGALLERY_USER und VGALLERY_PASSWORD_FILE entfallen.
 
 Einrichtung (Debian/Ubuntu, Dienstbenutzer und Gruppe vgallery
 existieren):
@@ -154,16 +151,15 @@ systemd (optional)
 Binary nach /usr/local/bin/vgallery kopieren, Dienst unter dem
 Systembenutzer vgallery laufen lassen. TLS terminiert am Reverse Proxy.
 
-Anpassungen für diese Version:
+Hinweise:
 
-- VGALLERY_USER und VGALLERY_PASSWORD_FILE aus der Unit entfernen.
 - Der Dienst braucht Lese- und Durchquerungsrechte auf die Fotos. Für
   den Papierkorb braucht er zusätzlich Schreibrechte auf
   Quellverzeichnisse, Fotowurzel und .trash. Das Speichern der
   Albumreihenfolge braucht Schreibrechte auf den betroffenen Ordner.
-- Die alte Zeile LoadCredential=admin-password:… durch
-  LoadCredential=htpasswd:/etc/vgallery/htpasswd ersetzen und das
-  Programm mit -htpasswd %d/htpasswd starten (systemd ≥ 247). systemd
+- Die mitgelieferte Unit übergibt die Passwortdatei mit
+  LoadCredential=htpasswd:/etc/vgallery/htpasswd und startet das
+  Programm mit -htpasswd %d/htpasswd (systemd ≥ 247). systemd
   liest die Datei als root und gibt dem Dienst eine private Kopie, die
   Datei kann daher root:root mit Modus 600 bleiben. Ohne LoadCredential
   muss sie für den Dienstbenutzer lesbar sein. Sie darf nicht in der
@@ -171,6 +167,9 @@ Anpassungen für diese Version:
   beim Start entsteht.
 - Schreibgeschützte Mounts oder Sandbox-Regeln für /var/www/vgallery
   verhindern den Papierkorb. ReadWritePaths ersetzt keine Unix-Rechte.
+
+Die mitgelieferte Unit setzt ReadWritePaths=/var/www/vgallery bereits.
+Für eine eigene Unit ergänzen:
 
     sudo systemctl edit vgallery
 
@@ -191,8 +190,8 @@ Nach Änderungen:
 
 Testen
 
-Die Version wurde nicht gebaut oder getestet (kein Go-Compiler in der
-Erstellungsumgebung). Vor dem Einsatz mit einer Kopie der Bilder prüfen:
+Vor dem ersten Einsatz und nach Änderungen mit einer Kopie der Bilder
+prüfen:
 
 - Ohne Anmeldung sind Galerie und Originale erreichbar, die
   Papierkorb-Schaltfläche fehlt.
