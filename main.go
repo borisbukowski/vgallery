@@ -2,11 +2,12 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"html/template"
@@ -47,6 +48,9 @@ var (
 
 	cache string
 	title string
+
+	// cacheDays is how long unused derivatives stay in the cache.
+	cacheDays int
 
 	thumb     int
 	preview   int
@@ -466,15 +470,15 @@ func browse(w http.ResponseWriter, r *http.Request) {
 }
 
 // loadAdminCredentials loads bcrypt entries produced by Apache htpasswd -B.
-// Fail closed on missing, empty, malformed, duplicate, or unsupported entries.
-func loadAdminCredentials(name string) {
+// It fails closed on missing, empty, malformed, duplicate, or unsupported entries.
+func loadAdminCredentials(name string) (map[string][]byte, error) {
 	f, err := os.Open(expand(name))
 	if err != nil {
-		log.Fatalf("htpasswd: %v", err)
+		return nil, fmt.Errorf("htpasswd: %w", err)
 	}
 	defer f.Close()
 
-	adminPasswords = make(map[string][]byte)
+	adminPasswords := make(map[string][]byte)
 	scanner := bufio.NewScanner(f)
 	lineNo := 0
 	for scanner.Scan() {
@@ -485,26 +489,27 @@ func loadAdminCredentials(name string) {
 		}
 		user, hash, ok := strings.Cut(line, ":")
 		if !ok || user == "" || strings.ContainsAny(user, "\r\n") {
-			log.Fatalf("htpasswd: malformed entry on line %d", lineNo)
+			return nil, fmt.Errorf("htpasswd: malformed entry on line %d", lineNo)
 		}
 		if _, exists := adminPasswords[user]; exists {
-			log.Fatalf("htpasswd: duplicate username on line %d", lineNo)
+			return nil, fmt.Errorf("htpasswd: duplicate username on line %d", lineNo)
 		}
 		if len(hash) != 60 || !(strings.HasPrefix(hash, "$2a$") ||
 			strings.HasPrefix(hash, "$2b$") || strings.HasPrefix(hash, "$2y$")) {
-			log.Fatalf("htpasswd: line %d requires bcrypt; create entries with htpasswd -B", lineNo)
+			return nil, fmt.Errorf("htpasswd: line %d requires bcrypt; create entries with htpasswd -B", lineNo)
 		}
 		if _, err := bcrypt.Cost([]byte(hash)); err != nil {
-			log.Fatalf("htpasswd: invalid bcrypt hash on line %d: %v", lineNo, err)
+			return nil, fmt.Errorf("htpasswd: invalid bcrypt hash on line %d: %w", lineNo, err)
 		}
 		adminPasswords[user] = []byte(hash)
 	}
 	if err := scanner.Err(); err != nil {
-		log.Fatalf("htpasswd: %v", err)
+		return nil, fmt.Errorf("htpasswd: %w", err)
 	}
 	if len(adminPasswords) == 0 {
-		log.Fatal("htpasswd: no users configured")
+		return nil, fmt.Errorf("htpasswd: no users configured")
 	}
+	return adminPasswords, nil
 }
 
 // Sessions live only in memory, expire after eight hours, and vanish on restart.
@@ -844,6 +849,11 @@ func derivative(w http.ResponseWriter, r *http.Request) {
 
 	lock.Unlock()
 
+	// Record the access so the janitor keeps derivatives that are still in
+	// use; a missing file means the janitor just removed it.
+	touch := time.Now()
+	os.Chtimes(target, touch, touch)
+
 	f, err := os.Open(target)
 	if err != nil {
 		http.Error(w, "Cache error", http.StatusInternalServerError)
@@ -872,6 +882,73 @@ func derivative(w http.ResponseWriter, r *http.Request) {
 		fi.ModTime(),
 		f,
 	)
+}
+
+// isDerivative reports whether a cache entry name looks like one of the
+// gallery's rendered derivatives (64 hex digits, then "-thumb.jpg" or
+// "-preview.jpg"). The hex key never contains a hyphen.
+func isDerivative(name string) bool {
+	base, suffix, ok := strings.Cut(name, "-")
+	if !ok || suffix != "thumb.jpg" && suffix != "preview.jpg" {
+		return false
+	}
+	if len(base) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(base)
+	return err == nil
+}
+
+const (
+	// sweepInterval is how often the cache janitor runs.
+	sweepInterval = time.Hour
+	// maxTempAge is the age after which leftover render temporaries count
+	// as crashed; a live render is never older than this.
+	maxTempAge = 24 * time.Hour
+)
+
+// sweepCache removes stale cache entries: derivatives unused for cacheDays and
+// render temporaries left behind by crashed renders. Files that are not
+// gallery derivatives are left alone. A derivative swept between its stat and
+// open in derivative() causes a failed request and re-render at worst.
+func sweepCache(dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("cache sweep %q: %v", dir, err)
+		return
+	}
+
+	staleTemp := now.Add(-maxTempAge)
+	staleDerivative := now.AddDate(0, 0, -cacheDays)
+
+	for _, entry := range entries {
+		name := entry.Name()
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+
+		switch {
+		case strings.HasPrefix(name, ".render-"):
+			// Temporary file from an aborted or running render.
+			if info.ModTime().Before(staleTemp) {
+				os.Remove(filepath.Join(dir, name))
+			}
+		case isDerivative(name):
+			// Unaccessed derivative; cacheDays 0 disables pruning.
+			if cacheDays > 0 && info.ModTime().Before(staleDerivative) {
+				os.Remove(filepath.Join(dir, name))
+			}
+		}
+	}
+}
+
+// sweepLoop runs the cache janitor for the rest of the process lifetime.
+func sweepLoop() {
+	for {
+		sweepCache(cache, time.Now())
+		time.Sleep(sweepInterval)
+	}
 }
 
 // main validates configuration and installs public and admin-only routes.
@@ -934,16 +1011,29 @@ func main() {
 		"Maximum source pixels per image",
 	)
 
+	flag.IntVar(
+		&cacheDays,
+		"cache-days",
+		90,
+		"Days unused derivatives stay in cache before removal (0 disables pruning)",
+	)
+
 	flag.BoolVar(&secureCookie, "secure-cookie", true, "Require HTTPS for admin session cookies (disable only for local HTTP)")
 	htpasswdFile := flag.String("htpasswd", "/etc/vgallery/htpasswd", "Apache htpasswd file (bcrypt entries created with htpasswd -B)")
 	flag.Parse()
-	loadAdminCredentials(*htpasswdFile)
+
+	passwords, err := loadAdminCredentials(*htpasswdFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	adminPasswords = passwords
 
 	if thumb < 1 ||
 		preview < thumb ||
 		*workers < 1 ||
-		maxPixels < 1 {
-		log.Fatal("Invalid size, workers or pixel limit")
+		maxPixels < 1 ||
+		cacheDays < 0 {
+		log.Fatal("Invalid size, workers, pixel limit or cache retention")
 	}
 
 	photoDir, err := filepath.Abs(expand(*dir))
@@ -988,6 +1078,8 @@ func main() {
 	defer root.Close()
 
 	slots = make(chan struct{}, *workers)
+
+	go sweepLoop()
 
 	mux := http.NewServeMux()
 

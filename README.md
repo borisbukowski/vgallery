@@ -61,6 +61,7 @@ Behind an HTTPS reverse proxy:
 | `-thumb` / `-preview` | 480 / 1920 | Maximum edge length in px |
 | `-workers` | 2 | Concurrent conversions |
 | `-max-pixels` | 60000000 | Maximum pixels per image |
+| `-cache-days` | 90 | Days unused derivatives stay in cache (0 disables pruning) |
 | `-secure-cookie` | `true` | Cookie over HTTPS only; disable only locally |
 | `-htpasswd` | `/etc/vgallery/htpasswd` | Password file |
 

@@ -33,6 +33,7 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
 | `-preview` | `1920` | Maximum preview edge in pixels; must be ≥ `-thumb`. |
 | `-workers` | `2` | Maximum concurrent image conversions. |
 | `-max-pixels` | `60000000` | Maximum source pixels per image. |
+| `-cache-days` | `90` | Days unused derivatives stay in the cache before the janitor removes them. `0` disables pruning. |
 | `-secure-cookie` | `true` | Sets the `Secure` flag on the admin cookie. Disable only for local HTTP tests. |
 | `-htpasswd` | `/etc/vgallery/htpasswd` | Apache htpasswd file with bcrypt entries. Under systemd it can be `%d/htpasswd` (see section 12). |
 
@@ -131,7 +132,7 @@ The order of albums is stored per folder in `.vgallery-order.txt` (constant `ord
 
 ### Authentication and sessions
 
-- `loadAdminCredentials(name)`: reads the htpasswd file at startup and exits on any problem (missing file, malformed or duplicate entry, non-bcrypt hash, no users). Only bcrypt (`$2a$`, `$2b$`, `$2y$`) is accepted; create entries with `htpasswd -B`.
+- `loadAdminCredentials(name)`: returns the bcrypt entries from the htpasswd file or an error on any problem (missing file, malformed or duplicate entry, non-bcrypt hash, no users). Only bcrypt (`$2a$`, `$2b$`, `$2y$`) is accepted; create entries with `htpasswd -B`.
 - `adminLogin`: checks Basic-auth credentials with `bcrypt.CompareHashAndPassword`. On success it creates a random token, stores it with an eight-hour expiry (pruning expired sessions), sets the `vgallery_admin` cookie (`HttpOnly`, `SameSite=Strict`, `Secure` per flag), and redirects to `/`. On failure it answers `401` with a `WWW-Authenticate` challenge.
 - `isAdmin(r)`: validates the session cookie and removes expired sessions.
 - `requireAdmin(next)`: wraps a handler. Requires a valid session (`401` otherwise) and a matching `X-CSRF-Token` header (`403` otherwise). It does not send a Basic-auth challenge, so background `fetch` calls fail cleanly.
@@ -161,7 +162,8 @@ Files are stored as `<hex key>-thumb.jpg` and `<hex key>-preview.jpg` in the cac
 
 - Changing a file's size or modification time, or the `-thumb`/`-preview` settings, produces a new key.
 - A replacement with identical size and modification time is not detected.
-- Old variants are never removed automatically. Delete the cache directory while the service is stopped.
+- Old variants are removed by a janitor (`sweepLoop`, hourly): derivatives unused for `-cache-days` are deleted; render temporaries (`.render-…`) older than 24 hours count as crashed and are always removed. Every cache hit updates the file's modification time, so access time drives retention; files that are not gallery derivatives are never touched.
+- A janitor sweep between the stat and open of a derivative causes a failed request and re-render at worst.
 - Both sizes are written by one `render` call, but `derivative` checks only the requested file. A missing thumbnail is regenerated even if the preview exists.
 - The key is computed in `derivative`; any tool that pre-generates the cache must use the identical formula.
 
@@ -220,11 +222,14 @@ Known limitations:
 go mod tidy
 gofmt -l .
 go vet ./...
+go test ./...
 CGO_ENABLED=0 go build -trimpath -o vgallery .
 
 ./vgallery -dir /srv/photos -cache /var/cache/vgallery \
     -listen 127.0.0.1:8080 -htpasswd /etc/vgallery/htpasswd
 ```
+
+`main_test.go` covers the pure and security-critical helpers: extension filtering (`supported`), path validation (`requestPath`), album ordering (`readOrder`, `sortItems`), htpasswd parsing (`loadAdminCredentials`), and the cache janitor (`isDerivative`, `sweepCache`). Tests set the package-level `root` global with a temp directory; the helpers `tempRoot` and `pathRequest` build the fixtures.
 
 Under systemd the unit shipped as `vgallery.service` passes the password file with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and starts the program with `-htpasswd %d/htpasswd` (`%d` is the credentials directory; systemd ≥ 247). The source file can stay `root:root`, mode `600`; the service user gets a private runtime copy.
 

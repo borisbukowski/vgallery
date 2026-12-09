@@ -61,6 +61,7 @@ Hinter einem HTTPS-Reverse-Proxy:
 | `-thumb` / `-preview` | 480 / 1920 | Maximale Kantenlänge in px |
 | `-workers` | 2 | Parallele Konvertierungen |
 | `-max-pixels` | 60000000 | Maximale Pixel pro Bild |
+| `-cache-days` | 90 | Tage, die ungenutzte Derivate im Cache bleiben (0 schaltet das Aufräumen ab) |
 | `-secure-cookie` | `true` | Cookie nur über HTTPS; nur lokal abschalten |
 | `-htpasswd` | `/etc/vgallery/htpasswd` | Passwortdatei |
 
