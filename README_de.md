@@ -1,5 +1,7 @@
 # vgallery
 
+English: [README.md](README.md)
+
 Schlanke Go-Webgalerie für JPEG und statische WebP-Dateien. Ohne Datenbank, ohne Import: Unterverzeichnisse sind Alben.
 
 - Galerie und Originale sind öffentlich.
@@ -24,25 +26,27 @@ Beim Start wird `/etc/vgallery/htpasswd` gelesen (anderer Pfad: `-htpasswd`).
 - Eine fehlende, leere oder ungültige Datei verhindert den Start.
 - Änderungen erfordern einen Neustart und beenden alle Sitzungen.
 
-Einrichtung (Debian/Ubuntu, Dienstbenutzer und Gruppe `vgallery` existieren):
+Einrichtung (Debian/Ubuntu; die mitgelieferte Unit startet den Dienst als `www-data`):
 
 ```bash
 sudo apt install apache2-utils
-sudo install -d -o root -g vgallery -m 750 /etc/vgallery
-sudo sh -c 'umask 027; htpasswd -cB /etc/vgallery/htpasswd boris'
-sudo chown root:vgallery /etc/vgallery/htpasswd
-sudo chmod 640 /etc/vgallery/htpasswd
-sudo install -d -o vgallery -g vgallery -m 750 /var/www/vgallery
+sudo install -d -m 755 /etc/vgallery
+sudo sh -c 'umask 077; htpasswd -cB /etc/vgallery/htpasswd boris'
+sudo install -d -o www-data -g www-data -m 750 /var/www/vgallery
 ```
+
+Die Passwortdatei bleibt `root:root` mit Modus `600`: Die mitgelieferte Unit reicht sie per `LoadCredential` an den Dienst weiter (siehe „systemd“). Wird das Programm ohne systemd gestartet, muss die Datei für den ausführenden Benutzer lesbar sein. Existieren die Fotos schon, diesem Benutzer Lese- und Schreibrechte darauf geben, statt das Verzeichnis neu anzulegen.
 
 `-c` legt die Datei neu an und überschreibt sie. Für weitere Benutzer oder neue Passwörter `-c` weglassen und den Dienst neu starten.
 
 ## Starten
 
-Lokal über HTTP:
+Lokal über HTTP, ohne die standardmäßigen Systempfade:
 
 ```bash
-./vgallery -listen 127.0.0.1:8080 -secure-cookie=false
+htpasswd -cB ./htpasswd admin
+./vgallery -dir ~/Bilder -cache /tmp/vgallery-cache -htpasswd ./htpasswd \
+    -listen 127.0.0.1:8080 -secure-cookie=false
 ```
 
 Hinter einem HTTPS-Reverse-Proxy:
@@ -125,6 +129,11 @@ Alben sind standardmäßig nach Name absteigend sortiert. In einem Ordner mit mi
 - Defekte Dateien bleiben sichtbar, erhalten aber kein Thumbnail.
 - Nicht enthalten: Uploads, Kommentare, Suche, Piwigo-Kompatibilität.
 
+## Anpassung und Lizenz
+
+- Die Oberfläche ist deutsch. Alle Seitentexte, einschließlich der Fußzeile mit dem Foto-Copyright, stehen in `gallery.html`; vor der Veröffentlichung einer eigenen Galerie anpassen und neu bauen.
+- Lizenz: GNU GPL v2, siehe `LICENSE`.
+
 ## systemd (optional)
 
 Binary nach `/opt/vgallery/vgallery` kopieren. Die mitgelieferte Unit startet es als `www-data` (`User=` und `Group=`; für einen eigenen Benutzer ändern und die Besitzer in den Einrichtungsbefehlen oben anpassen). TLS terminiert am Reverse Proxy.
@@ -195,4 +204,5 @@ Vor dem ersten Einsatz und nach Änderungen mit einer Kopie der Bilder prüfen:
 - Fehlende Schreibrechte und Moves über Dateisystemgrenzen liefern einen Fehler.
 - Nach einem Neustart sind alte Sitzungscookies ungültig.
 - Ist die Restart-Path-Unit aktiviert, startet das Ersetzen von `/opt/vgallery/vgallery` den Dienst innerhalb weniger Sekunden neu.
+- Bei einer frischen Installation nach dem Einrichtungsabschnitt kann `www-data` die Galerie auflisten und ein Bild in den Papierkorb verschieben.
 - Das Speichern der Albumreihenfolge schreibt `.vgallery-order.txt`, die Reihenfolge gilt nach dem Neuladen, und ein dazwischen hinzugefügter oder entfernter Ordner liefert „Folder list changed“.

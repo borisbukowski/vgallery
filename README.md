@@ -1,5 +1,7 @@
 # vgallery
 
+Deutsch: [README_de.md](README_de.md)
+
 A lightweight Go web gallery for JPEG and static WebP files. No database, no import: subdirectories are albums.
 
 - The gallery and the original files are public.
@@ -24,25 +26,27 @@ On startup the app reads `/etc/vgallery/htpasswd` (use `-htpasswd` for another p
 - A missing, empty or invalid file prevents startup.
 - Changes require a restart, which also ends all sessions.
 
-Setup (Debian/Ubuntu, service user and group `vgallery` already exist):
+Setup (Debian/Ubuntu; the shipped unit runs the service as `www-data`):
 
 ```bash
 sudo apt install apache2-utils
-sudo install -d -o root -g vgallery -m 750 /etc/vgallery
-sudo sh -c 'umask 027; htpasswd -cB /etc/vgallery/htpasswd boris'
-sudo chown root:vgallery /etc/vgallery/htpasswd
-sudo chmod 640 /etc/vgallery/htpasswd
-sudo install -d -o vgallery -g vgallery -m 750 /var/www/vgallery
+sudo install -d -m 755 /etc/vgallery
+sudo sh -c 'umask 077; htpasswd -cB /etc/vgallery/htpasswd boris'
+sudo install -d -o www-data -g www-data -m 750 /var/www/vgallery
 ```
+
+The password file stays `root:root` with mode `600`: the shipped unit hands it to the service with `LoadCredential` (see "systemd"). If you start the program without systemd, make the file readable by the user that runs it. If your photos already exist, give that user read and write access to them instead of creating the directory.
 
 `-c` creates the file anew and overwrites an existing one. To add users or change passwords, omit `-c` and restart the service.
 
 ## Running
 
-Locally over HTTP:
+Locally over HTTP, without the system paths used by default:
 
 ```bash
-./vgallery -listen 127.0.0.1:8080 -secure-cookie=false
+htpasswd -cB ./htpasswd admin
+./vgallery -dir ~/Pictures -cache /tmp/vgallery-cache -htpasswd ./htpasswd \
+    -listen 127.0.0.1:8080 -secure-cookie=false
 ```
 
 Behind an HTTPS reverse proxy:
@@ -125,6 +129,11 @@ Albums are sorted by name (descending) by default. In a folder with at least two
 - Broken files stay visible but get no thumbnail.
 - Not included: uploads, comments, search, Piwigo compatibility.
 
+## Customization and license
+
+- The interface is German. All page texts, including the footer with the photo copyright line, live in `gallery.html`; edit them before publishing your own gallery and rebuild.
+- License: GNU GPL v2, see `LICENSE`.
+
 ## systemd (optional)
 
 Copy the binary to `/opt/vgallery/vgallery`. The shipped unit runs it as `www-data` (`User=` and `Group=`; change them for a dedicated user and adjust the owners in the setup commands above). TLS terminates at the reverse proxy.
@@ -195,4 +204,5 @@ Before first use and after changes, test with a copy of your images:
 - Missing write permissions and cross-filesystem moves return an error.
 - After a restart, old session cookies are invalid.
 - With the restart path unit enabled, replacing `/opt/vgallery/vgallery` restarts the service within a few seconds.
+- On a fresh install that follows the setup section, `www-data` can list the gallery and move an image to the trash.
 - Saving the album order writes `.vgallery-order.txt`, the order is applied after reload, and adding or removing a folder in between returns "Folder list changed".
