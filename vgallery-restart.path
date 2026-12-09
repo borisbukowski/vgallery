@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the vgallery binary for changes
+
+[Path]
+PathChanged=/opt/vgallery/vgallery
+Unit=vgallery-restart.service
+
+[Install]
+WantedBy=multi-user.target

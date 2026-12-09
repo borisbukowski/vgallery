@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart vgallery after the binary changed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart vgallery.service

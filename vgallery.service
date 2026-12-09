@@ -1,20 +1,20 @@
 [Unit]
 Description=vgallery public photo gallery with authenticated admin actions
 After=network.target
-RequiresMountsFor=/var/www/vgallery
+RequiresMountsFor=/var/www/vgallery/
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
 Type=simple
-User=vgallery
-Group=vgallery
+User=www-data
+Group=www-data
 
 # Authentication applies only to admin features; browsing remains public.
-# systemd reads the root-only htpasswd file (bcrypt entries, htpasswd -B) and
-# provides a private runtime copy under %d (needs systemd >= 247).
-# Changes to the file take effect after: systemctl restart vgallery
-LoadCredential=htpasswd:/etc/vgallery/htpasswd
+Environment="VGALLERY_USER=boris"
+# systemd reads the root-only source and provides a private runtime copy.
+LoadCredential=admin-password:/etc/vgallery/password
+Environment="VGALLERY_PASSWORD_FILE=%d/admin-password"
 
 # Managed cache, outside the photo tree and writable with ProtectSystem=strict.
 CacheDirectory=vgallery
@@ -23,10 +23,9 @@ UMask=0077
 
 # HTTPS terminates at a reverse proxy. Keep secure cookies enabled.
 # For local HTTP testing only, change -secure-cookie=true to false.
-ExecStart=/usr/local/bin/vgallery \
-    -dir /var/www/vgallery \
+ExecStart=/opt/vgallery/vgallery \
+    -dir /var/www/vgallery/ \
     -cache /var/cache/vgallery \
-    -htpasswd %d/htpasswd \
     -listen 127.0.0.1:8080 \
     -workers 2 \
     -thumb 480 \
