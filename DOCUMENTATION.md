@@ -39,7 +39,9 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
 
 `~` and `~/…` are expanded in `-dir`, `-cache`, and `-htpasswd`.
 
-The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeaderBytes` 1 MiB. There is no read or write timeout.
+The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeaderBytes` 1 MiB. There is no read or write timeout. SIGTERM and SIGINT trigger a graceful shutdown with a 10 s deadline; in-memory sessions are lost in any case.
+
+`albumCover` serves the image the album opens with (the lexicographically greatest supported name), matching the descending image order of the album view.
 
 ## 3. HTTP routes
 
@@ -54,7 +56,7 @@ The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeader
 | `POST /admin/order?p=…` | session + CSRF | `requireAdmin(saveOrder)` | Saves the album order of folder `p` (JSON array of names). |
 | `GET /robots.txt` | public | inline | `Disallow: /` for all crawlers. |
 
-All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `connect-src 'self'`, `img-src 'self'`, inline styles/scripts allowed, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`). External resources such as images from other hosts are therefore blocked.
+All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and a Content-Security-Policy (`default-src 'self'`, `connect-src 'self'`, `img-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`; script-src and style-src are `'none'`). The gallery page replaces that policy with one in which its inline script and style are whitelisted by a per-response nonce (`script-src 'nonce-…'`, `style-src 'nonce-…'`); inline event handlers and other inline scripts are therefore blocked everywhere. External resources such as images from other hosts are always blocked.
 
 ## 4. Global state
 
@@ -76,7 +78,7 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 
 `Item` describes one entry in a folder: `Name`, `Link` (album URL), `Thumb`, `Preview`, `Original`, `Trash` (all URLs with an escaped `p` query parameter), and `Album`.
 
-`Page` is the template input: `Admin`, `OrderURL`, `CSRFToken`, `Title`, `Current`, `Parent`, `HasParent`, and `Items`.
+`Page` is the template input: `Admin`, `OrderURL`, `CSRFToken`, `Nonce`, `Title`, `Current`, `Parent`, `HasParent`, and `Items`.
 
 ## 6. Functions
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -21,11 +22,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/disintegration/imaging"
@@ -76,6 +79,7 @@ type Page struct {
 	Admin     bool
 	OrderURL  string
 	CSRFToken string
+	Nonce     string
 	Title     string
 	Current   string
 	Parent    string
@@ -159,8 +163,9 @@ func regular(p string) (fs.FileInfo, error) {
 	return st, nil
 }
 
-// albumCover selects the first supported image alphabetically
-// from the folder itself, excluding hidden files and symlinks.
+// albumCover selects the image the album opens with: browse sorts images by
+// name in descending order, so the cover is the lexicographically greatest
+// supported image, excluding hidden files and symlinks.
 func albumCover(dir string) string {
 	f, err := root.Open(filepath.FromSlash(dir))
 	if err != nil {
@@ -173,22 +178,26 @@ func albumCover(dir string) string {
 		return ""
 	}
 
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
-	})
-
+	best := ""
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") ||
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") ||
 			entry.Type()&os.ModeSymlink != 0 ||
 			!entry.Type().IsRegular() ||
-			!supported(entry.Name()) {
+			!supported(name) {
 			continue
 		}
 
-		return link("/thumb", path.Join(dir, entry.Name()))
+		if name > best {
+			best = name
+		}
 	}
 
-	return ""
+	if best == "" {
+		return ""
+	}
+
+	return link("/thumb", path.Join(dir, best))
 }
 
 // hasImages reports whether a directory contains a supported image, including
@@ -395,6 +404,25 @@ func saveOrder(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// csp builds the Content-Security-Policy for a response. HTML pages pass a
+// fresh nonce that whitelists their inline script and style; every other
+// route, which never carries scripts or styles, passes "" and gets 'none'.
+func csp(nonce string) string {
+	style, script := "'none'", "'none'"
+	if nonce != "" {
+		style, script = "'nonce-"+nonce+"'", "'nonce-"+nonce+"'"
+	}
+
+	return "default-src 'self'; " +
+		"connect-src 'self'; " +
+		"img-src 'self'; " +
+		"style-src " + style + "; " +
+		"script-src " + script + "; " +
+		"object-src 'none'; " +
+		"base-uri 'none'; " +
+		"frame-ancestors 'none'"
+}
+
 // browse renders the public gallery with optional authenticated admin controls.
 func browse(w http.ResponseWriter, r *http.Request) {
 	p, err := requestPath(r)
@@ -416,10 +444,12 @@ func browse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	nonce := rand.Text()
 	data := Page{
 		Admin:     isAdmin(r),
 		OrderURL:  link("/admin/order", filepath.ToSlash(p)),
 		CSRFToken: csrfToken,
+		Nonce:     nonce,
 		Title:     title,
 		Current:   filepath.ToSlash(p),
 		HasParent: p != ".",
@@ -461,6 +491,7 @@ func browse(w http.ResponseWriter, r *http.Request) {
 	sortItems(data.Items, readOrder(p))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", csp(nonce))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
 
@@ -1107,14 +1138,9 @@ func main() {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set(
 			"Content-Security-Policy",
-			"default-src 'self'; "+
-				"connect-src 'self'; "+
-				"img-src 'self'; "+
-				"style-src 'unsafe-inline'; "+
-				"script-src 'unsafe-inline'; "+
-				"object-src 'none'; "+
-				"base-uri 'none'; "+
-				"frame-ancestors 'none'",
+			// The gallery page replaces this with a nonce-based policy;
+			// no other route carries script or style content.
+			csp(""),
 		)
 
 		mux.ServeHTTP(w, r)
@@ -1135,5 +1161,22 @@ func main() {
 		cache,
 	)
 
-	log.Fatal(server.ListenAndServe())
+	// Shut down gracefully on SIGTERM (systemd) and SIGINT (interactive);
+	// memory-only sessions vanish either way.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-stop
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if err := server.Shutdown(ctx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}()
+
+	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }

@@ -7,7 +7,7 @@
 
   <title>{{.Title}}</title>
 
-  <style>
+  <style nonce="{{.Nonce}}">
     :root {
       color-scheme: dark;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
@@ -446,7 +446,6 @@
                   loading="lazy"
                   decoding="async"
                   alt=""
-                  onerror="this.parentElement.classList.add('failed')"
                 >
                 <div class="album-fallback" aria-hidden="true">
                   Ordner
@@ -561,7 +560,7 @@
     </div>
   </dialog>
 
-  <script>
+  <script nonce="{{.Nonce}}">
     (() => {
       "use strict";
 
@@ -583,6 +582,12 @@
 
       previous.disabled = photos.length < 2;
       next.disabled = photos.length < 2;
+
+      // Broken album covers fall back to the folder placeholder.
+      document.querySelectorAll(".album-cover img").forEach(img => {
+        img.addEventListener("error", () =>
+          img.parentElement.classList.add("failed"));
+      });
 
       function show(index) {
         if (moving || photos.length === 0) {

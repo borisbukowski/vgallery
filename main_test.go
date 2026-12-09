@@ -134,6 +134,51 @@ func TestRequestPath(t *testing.T) {
 	}
 }
 
+func TestAlbumCover(t *testing.T) {
+	dir := tempRoot(t, map[string]string{
+		"album/a.jpg":  "data",
+		"album/n.webp": "data",
+		"album/z.jpg":  "data",
+		"album/.h.jpg": "data",
+		"album/sub/":   "",
+		"empty/":       "",
+	})
+	if err := os.Symlink(
+		filepath.Join(dir, "album", "z.jpg"),
+		filepath.Join(dir, "album", "link.jpg"),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Browse sorts images in descending order, so the cover must be z.jpg.
+	if got, want := albumCover("album"), link("/thumb", "album/z.jpg"); got != want {
+		t.Errorf("albumCover(%q) = %q, want %q", "album", got, want)
+	}
+	if got := albumCover("empty"); got != "" {
+		t.Errorf("albumCover(empty) = %q, want empty", got)
+	}
+	if got := albumCover("missing"); got != "" {
+		t.Errorf("albumCover(missing) = %q, want empty", got)
+	}
+}
+
+func TestCsp(t *testing.T) {
+	if got := csp(""); !strings.Contains(got, "script-src 'none'") {
+		t.Errorf("csp(\"\") = %q, want script-src 'none'", got)
+	}
+	got := csp("abc")
+	for _, want := range []string{
+		"script-src 'nonce-abc'",
+		"style-src 'nonce-abc'",
+		"'self'",
+		"object-src 'none'",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("csp(abc) = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
 func TestReadOrder(t *testing.T) {
 	dir := tempRoot(t, map[string]string{
 		"ordered/":        "",
