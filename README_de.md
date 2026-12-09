@@ -13,7 +13,7 @@ Voraussetzung: Go ≥ 1.26 (wie in `go.mod`; beim ersten Build Internet für Mod
 CGO_ENABLED=0 go build -trimpath -o vgallery .
 ```
 
-`gallery.html` wird eingebettet. Nach Template-Änderungen neu bauen.
+`gallery.html` wird eingebettet. Nach Template-Änderungen neu bauen. Die Unit-Tests laufen mit `go test ./...`.
 
 ## Admin-Zugang
 
@@ -99,7 +99,7 @@ Das Original wird innerhalb der Fotowurzel verschoben, nicht gelöscht:
 - Es gibt keine automatische Leerung, kein endgültiges Löschen und keine Wiederherstellung in der Oberfläche.
 - Wiederherstellen: Pfad aus `original-path.txt` lesen, Datei manuell zurückverschieben (nichts überschreiben), Galerie neu laden.
 - Verschoben wird per Rename. Über Dateisystemgrenzen (z. B. gemountete Unterverzeichnisse) schlägt das fehl.
-- Alte Thumbnails und Vorschauen bleiben im Cache.
+- Alte Thumbnails und Vorschauen bleiben im Cache, bis sie `-cache-days` Tage lang nicht abgerufen wurden.
 - Der Papierkorb ersetzt kein Backup.
 
 ## Albumreihenfolge
@@ -118,7 +118,7 @@ Alben sind standardmäßig nach Name absteigend sortiert. In einem Ordner mit mi
 - Das Verzeichnis wird bei jedem Aufruf neu gelesen.
 - Thumbnail und Vorschau sind JPEG (Transparenz wird weiß), werden beim ersten Abruf erzeugt, nie hochskaliert und nach EXIF gedreht.
 - Cache-Schlüssel: Pfad, Größe, mtime und Zielgrößen. Ändert sich ein Bild bei gleicher Größe und mtime, den Cache leeren.
-- Alte Cache-Varianten werden nicht bereinigt. Bei gestopptem Dienst darf der Cache gelöscht werden.
+- Ein Aufräumer entfernt Derivate, die `-cache-days` Tage lang nicht abgerufen wurden (Standard 90, `0` schaltet ihn ab), sowie liegengebliebene Render-Temporärdateien älter als 24 Stunden. Jeder Cache-Treffer erneuert das Alter der Datei. Bei gestopptem Dienst darf der Cache zusätzlich gelöscht werden.
 - Das Pixellimit ist keine harte RAM-Grenze.
 - Versteckte Pfade und Symlinks werden auch bei direktem Aufruf abgewiesen. `os.Root` beschränkt den Dateizugriff auf die Fotowurzel.
 - Nur vertrauenswürdige lokale Bestände verwenden.
@@ -127,7 +127,7 @@ Alben sind standardmäßig nach Name absteigend sortiert. In einem Ordner mit mi
 
 ## systemd (optional)
 
-Binary nach `/usr/local/bin/vgallery` kopieren, Dienst unter dem Systembenutzer `vgallery` laufen lassen. TLS terminiert am Reverse Proxy.
+Binary nach `/opt/vgallery/vgallery` kopieren. Die mitgelieferte Unit startet es als `www-data` (`User=` und `Group=`; für einen eigenen Benutzer ändern und die Besitzer in den Einrichtungsbefehlen oben anpassen). TLS terminiert am Reverse Proxy.
 
 Hinweise:
 
@@ -162,6 +162,27 @@ sudo systemctl restart vgallery
 journalctl -u vgallery -f
 ```
 
+Automatischer Neustart nach einem Binary-Update (optional):
+
+`vgallery-restart.path` beobachtet `/opt/vgallery/vgallery` und startet `vgallery-restart.service`, eine Oneshot-Unit, die als root `systemctl restart vgallery.service` ausführt. `PathChanged=` anpassen, wenn das Binary woanders liegt.
+
+```bash
+sudo cp vgallery-restart.path vgallery-restart.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now vgallery-restart.path
+```
+
+Neuen Build mit `install` einspielen; das ersetzt auch ein laufendes Binary ohne „Text file busy“:
+
+```bash
+sudo install -m 755 vgallery /opt/vgallery/vgallery
+```
+
+- Der Neustart beendet alle Admin-Sitzungen; laufende Anfragen haben bis zu 10 Sekunden zum Abschluss.
+- Startet das neue Binary nicht, bleibt der Dienst aus: `journalctl -u vgallery -f` prüfen.
+- Beobachtet wird nur das Binary. Änderungen an der htpasswd-Datei oder an einer Unit-Datei erfordern weiterhin einen manuellen `systemctl restart vgallery` (nach Unit-Änderungen zusätzlich `daemon-reload`).
+- Status: `systemctl status vgallery-restart.path`.
+
 ## Testen
 
 Vor dem ersten Einsatz und nach Änderungen mit einer Kopie der Bilder prüfen:
@@ -173,4 +194,5 @@ Vor dem ersten Einsatz und nach Änderungen mit einer Kopie der Bilder prüfen:
 - `.trash`, versteckte Pfade und Symlinks sind per HTTP nicht erreichbar.
 - Fehlende Schreibrechte und Moves über Dateisystemgrenzen liefern einen Fehler.
 - Nach einem Neustart sind alte Sitzungscookies ungültig.
+- Ist die Restart-Path-Unit aktiviert, startet das Ersetzen von `/opt/vgallery/vgallery` den Dienst innerhalb weniger Sekunden neu.
 - Das Speichern der Albumreihenfolge schreibt `.vgallery-order.txt`, die Reihenfolge gilt nach dem Neuladen, und ein dazwischen hinzugefügter oder entfernter Ordner liefert „Folder list changed“.

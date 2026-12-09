@@ -41,8 +41,6 @@ Browser ──HTTPS──> reverse proxy (Apache) ──HTTP──> vgallery (12
 
 The HTTP server uses `ReadHeaderTimeout` 10 s, `IdleTimeout` 60 s and `MaxHeaderBytes` 1 MiB. There is no read or write timeout. SIGTERM and SIGINT trigger a graceful shutdown with a 10 s deadline; in-memory sessions are lost in any case.
 
-`albumCover` serves the image the album opens with (the lexicographically greatest supported name), matching the descending image order of the album view.
-
 ## 3. HTTP routes
 
 | Route | Auth | Handler | Purpose |
@@ -66,6 +64,7 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 | `cache` | `string` | Resolved absolute cache path. |
 | `thumb`, `preview`, `maxPixels` | numbers | Rendering configuration. |
 | `slots` | `chan struct{}` | Counting semaphore limiting concurrent conversions to `-workers`. |
+| `cacheDays` | `int` | Days an unused derivative stays in the cache; `0` keeps everything. Set from `-cache-days`. |
 | `locks` | `[128]sync.Mutex` | Striped locks; one is selected by the first byte of the cache key. |
 | `trashMu` | `sync.Mutex` | Serializes trash moves. |
 | `orderMu` | `sync.Mutex` | Serializes writes of the album order file. |
@@ -97,7 +96,7 @@ All responses go through a wrapper that adds `X-Content-Type-Options: nosniff`, 
 
 ### Listing
 
-- `albumCover(dir)`: first supported, non-hidden, non-symlink image directly inside the folder, sorted by name. Returns a `/thumb` URL, or an empty string if there is none.
+- `albumCover(dir)`: the lexicographically greatest supported, non-hidden, non-symlink image directly inside the folder. This is the first image of the album view, because images are listed by name in descending order. Returns a `/thumb` URL, or an empty string if there is none.
 - `hasImages(dir)`: recursively reports whether a folder or visible subfolder contains a supported image. Albums without images are hidden.
 - `browse`: lists a folder and renders the template.
   - Skips hidden entries and symlinks.
@@ -176,12 +175,12 @@ Files are stored as `<hex key>-thumb.jpg` and `<hex key>-preview.jpg` in the cac
 - The `slots` channel caps the number of simultaneous conversions. While waiting for a slot the request still holds its stripe lock.
 - Session data is protected by `sessionMu`; trash operations by `trashMu`; order file writes by `orderMu`.
 - Rendering continues once started, even if the client disconnects. Only the wait for a slot observes cancellation.
-- Restarting the service interrupts running conversions.
+- On SIGTERM or SIGINT the server stops accepting connections and waits up to 10 s for running requests; conversions still running after that are interrupted.
 
 ## 9. Template (`gallery.html`)
 
 - Server-rendered with `html/template`, so values are context-escaped.
-- A CSS block and an inline script live in the same file (permitted by the CSP).
+- A CSS block and an inline script live in the same file (whitelisted by the per-response nonce in the CSP).
 - Albums render as links; images render as buttons carrying `data-preview`, `data-original`, `data-trash`, and `data-name`.
 - When `Admin` is true, an order panel (`<details>`, `data-url` = `OrderURL`) lists the albums with up/down buttons. "Reihenfolge speichern" sends the names as JSON with the `X-CSRF-Token` header and reloads the page on success. The script removes the panel when the folder has fewer than two albums.
 - The lightbox (`<dialog>`) supports previous/next buttons, arrow keys, Home/End, and Escape.
@@ -234,6 +233,8 @@ CGO_ENABLED=0 go build -trimpath -o vgallery .
 `main_test.go` covers the pure and security-critical helpers: extension filtering (`supported`), path validation (`requestPath`), album ordering (`readOrder`, `sortItems`), htpasswd parsing (`loadAdminCredentials`), and the cache janitor (`isDerivative`, `sweepCache`). Tests set the package-level `root` global with a temp directory; the helpers `tempRoot` and `pathRequest` build the fixtures.
 
 Under systemd the unit shipped as `vgallery.service` passes the password file with `LoadCredential=htpasswd:/etc/vgallery/htpasswd` and starts the program with `-htpasswd %d/htpasswd` (`%d` is the credentials directory; systemd ≥ 247). The source file can stay `root:root`, mode `600`; the service user gets a private runtime copy.
+
+The optional units `vgallery-restart.path` and `vgallery-restart.service` restart the service after a deployment: the path unit watches `/opt/vgallery/vgallery` (`PathChanged=`) and triggers the oneshot service, which runs `systemctl restart vgallery.service` as root. Deploy with `install -m 755`, which replaces a running binary without "text file busy". The restart ends all sessions and triggers the graceful shutdown described in section 8. Changes to the htpasswd file or to unit files are not watched.
 
 Manual checks after changes:
 

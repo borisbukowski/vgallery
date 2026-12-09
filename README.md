@@ -13,7 +13,7 @@ Requirement: Go ≥ 1.26 (as in `go.mod`; internet access for modules on the fir
 CGO_ENABLED=0 go build -trimpath -o vgallery .
 ```
 
-`gallery.html` is embedded at build time, so rebuild after template changes.
+`gallery.html` is embedded at build time, so rebuild after template changes. Run the unit tests with `go test ./...`.
 
 ## Admin access
 
@@ -99,7 +99,7 @@ The original is moved within the photo root, not deleted:
 - There is no automatic emptying, no permanent deletion and no restore in the UI.
 - To restore: read the path from `original-path.txt`, move the file back manually (never overwrite), reload the gallery.
 - Moving uses rename. Across filesystem boundaries (e.g. mounted subdirectories) it fails.
-- Old thumbnails and previews remain in the cache.
+- Old thumbnails and previews stay in the cache until they have gone unused for `-cache-days` days.
 - The trash is not a backup.
 
 ## Album order
@@ -118,7 +118,7 @@ Albums are sorted by name (descending) by default. In a folder with at least two
 - The directory is re-read on every request.
 - Thumbnails and previews are JPEG (transparency becomes white), created on first request, never upscaled, EXIF-rotated.
 - Cache key: path, size, mtime and target sizes. If an image changes with identical size and mtime, clear the cache.
-- Old cache variants are not cleaned up. The cache may be deleted while the service is stopped.
+- A janitor removes derivatives that were not requested for `-cache-days` days (default 90, `0` disables it) and leftover render temporaries older than 24 hours. Every cache hit renews the file's age. The cache may also be deleted while the service is stopped.
 - The pixel limit is not a hard RAM limit.
 - Hidden paths and symlinks are rejected even on direct requests. `os.Root` confines file access to the photo root.
 - Use trusted local collections only.
@@ -127,7 +127,7 @@ Albums are sorted by name (descending) by default. In a folder with at least two
 
 ## systemd (optional)
 
-Copy the binary to `/usr/local/bin/vgallery` and run the service as system user `vgallery`. TLS terminates at the reverse proxy.
+Copy the binary to `/opt/vgallery/vgallery`. The shipped unit runs it as `www-data` (`User=` and `Group=`; change them for a dedicated user and adjust the owners in the setup commands above). TLS terminates at the reverse proxy.
 
 Notes:
 
@@ -162,6 +162,27 @@ sudo systemctl restart vgallery
 journalctl -u vgallery -f
 ```
 
+Automatic restart after a binary update (optional):
+
+`vgallery-restart.path` watches `/opt/vgallery/vgallery` and starts `vgallery-restart.service`, a oneshot unit that runs `systemctl restart vgallery.service` as root. Change `PathChanged=` if the binary lives elsewhere.
+
+```bash
+sudo cp vgallery-restart.path vgallery-restart.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now vgallery-restart.path
+```
+
+Deploy a new build with `install`, which replaces a running binary without "text file busy":
+
+```bash
+sudo install -m 755 vgallery /opt/vgallery/vgallery
+```
+
+- The restart ends all admin sessions; running requests get up to 10 seconds to finish.
+- If the new binary fails to start, the service stays down: check `journalctl -u vgallery -f`.
+- Only the binary is watched. Changes to the htpasswd file or to a unit file still need a manual `systemctl restart vgallery` (plus `daemon-reload` after unit changes).
+- Status: `systemctl status vgallery-restart.path`.
+
 ## Testing
 
 Before first use and after changes, test with a copy of your images:
@@ -173,4 +194,5 @@ Before first use and after changes, test with a copy of your images:
 - `.trash`, hidden paths and symlinks are unreachable via HTTP.
 - Missing write permissions and cross-filesystem moves return an error.
 - After a restart, old session cookies are invalid.
+- With the restart path unit enabled, replacing `/opt/vgallery/vgallery` restarts the service within a few seconds.
 - Saving the album order writes `.vgallery-order.txt`, the order is applied after reload, and adding or removing a folder in between returns "Folder list changed".
